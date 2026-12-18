@@ -1,0 +1,4 @@
+.vercel
+.env*
+report_preview.html
+node_modules/
