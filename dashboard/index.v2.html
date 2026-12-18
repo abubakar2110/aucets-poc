@@ -305,6 +305,11 @@ input[type=range]{width:100%;min-height:44px;accent-color:var(--cl)}
 .plist img{width:72px;height:24px;object-fit:contain;background:#000;border-radius:3px;flex:none}
 .plist b{font-family:ui-monospace,Consolas,monospace;font-size:1rem;letter-spacing:.04em}
 .plist .pt{width:5.5rem;flex:none;color:var(--muted,#667);font-size:.85rem}
+.vnow{display:flex;gap:.8rem;align-items:center;padding:.7rem;margin:.6rem 0;border-radius:8px;background:var(--blue-soft,#e8f0fb);min-height:104px}
+.vnow img{width:160px;height:90px;object-fit:cover;border-radius:6px;flex:none;background:#000}
+.vnow b{font-family:ui-monospace,Consolas,monospace;font-size:1.15rem;letter-spacing:.04em}
+.vnow p{margin:.1rem 0}
+.plist .vd{color:var(--muted,#667);font-size:.85rem}
 @media(max-width:1100px){.cls{grid-template-columns:minmax(0,1fr)}}
 .dgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:start}
 #log{max-height:28rem;font-size:.8rem;line-height:1.45;background:var(--panel);border-radius:10px;padding:.8rem;margin:0;white-space:pre}
@@ -493,7 +498,9 @@ function load(id){return cache[id]||=(async()=>{
  const baked=!!INDEX.find(v=>v.video_id===id)?.annotated;
  // optional: number plates exported from the ALPR database (only road1 has one)
  const plates=await fetch(base+'plates.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
- return{id,tracks,events,labels,flags,kinds,hide,baked,plates,url:blob?URL.createObjectURL(blob):base+'video.mp4'}})().catch(err=>{delete cache[id];throw err})}
+ // optional: gate register (vehicle, plate, driver) read from the video's on-screen log (road2)
+ const vehicles=await fetch(base+'vehicles.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
+ return{id,tracks,events,labels,flags,kinds,hide,baked,plates,vehicles,url:blob?URL.createObjectURL(blob):base+'video.mp4'}})().catch(err=>{delete cache[id];throw err})}
 
 function resetStore(){S.env={workspace:E(),classroom:E(),security:E()};S.log.length=0;S.counts={};S.unrouted=0;S.now=0;fed=0;fedMs=-1;shown=''}
 function feed(ms){if(ms<fedMs)resetStore();while(fed<cur.events.length&&cur.events[fed].video_t_ms<=ms)ingest(cur.events[fed++]);fedMs=ms}
@@ -552,7 +559,7 @@ function graph(ms){
  step(ms/1000,people(nearest(cur.tracks,ms))); // ends on the same sample as the tags and the tile
  if(pts[pts.length-1][0]<ms/1000)pts.push([ms/1000,last]);
  o.series[0].pts=pts;o.now=ms/1000;drawChart(gid)}
-const PLURAL={person:'people',car:'cars',motorcycle:'motorcycles',bus:'buses',truck:'trucks'};
+const PLURAL={person:'people',car:'cars',motorcycle:'motorcycles',bus:'buses',truck:'trucks',carry:'carry vans'};
 function inView(ms){const n={};for(const o of nearest(cur.tracks,ms).objects)n[o.kind]=(n[o.kind]||0)+1;
  const html=cur.kinds.map(k=>`<div><b>${n[k]||0}</b><span>${esc(n[k]===1?k:PLURAL[k]||k)} detected</span></div>`).join('');
  const el=$('#inview');if(el.innerHTML!==html)el.innerHTML=html}
@@ -589,8 +596,16 @@ function plateList(ms){
  const n=t=>seen.filter(e=>e.vehicle_type===t).length,read=seen.filter(e=>e.plate).length;
  put('#ptiles',[[seen.length,'vehicles passed'],[n('car'),'cars'],[n('motorcycle'),'motorcycles'],[read,'plates read']].map(([v,l])=>`<div><b>${v}</b><span>${l}</span></div>`).join(''));
  put('#plist',seen.map(e=>`<button data-act="seek" data-id="${Math.max(0,e.entered_s-2)}">${fmtT(e.entered_s)} <span class="pt">${esc(e.vehicle_type)}</span>${e.crop?`<img src="${base+e.crop}" alt="">`:''}${e.plate?`<b>${esc(e.plate)}</b>`:`<span class="note">${e.vehicle_type==='car'?'plate not read':'no plate reading'}</span>`}${e.plate&&e.plate_conf!=null&&e.plate_conf<.6?' <span class="exp">uncertain</span>':''}</button>`).join('')||'<p class="note">No vehicles up to this time.</p>')}
+function accessLog(ms){
+ const all=cur.vehicles.entries,base=DATA+encodeURIComponent(cur.id)+'/',s=ms/1000;
+ const seen=all.filter(e=>e.shown_from_s<=s).reverse(),n=f=>seen.filter(f).length;
+ // the vehicle whose details are on screen; kept for at least 6 s so it can be read
+ const now=all.find(e=>s>=e.shown_from_s&&s<=Math.max(e.shown_to_s,e.shown_from_s+6));
+ put('#vtiles',[[seen.length,'vehicles passed'],[n(e=>e.direction==='in'),'entered'],[n(e=>e.direction==='out'),'exited'],[n(e=>e.vehicle_type==='Truck'),'trucks']].map(([v,l])=>`<div><b>${v}</b><span>${l}</span></div>`).join(''));
+ put('#vnow',now?`<img src="${base+now.snapshot}" alt=""><div><p class="note">At the gate now</p><p><b>${esc(now.plate)}</b> · ${esc(now.vehicle_type)} · ${now.direction==='in'?'entering':'leaving'}</p><p>Driver: ${esc(now.driver)}${now.driver_id?' (ID '+esc(now.driver_id)+')':''}</p><p class="note">${esc(now.location)} · ${esc(now.time)}, ${esc(now.date)}</p></div>`:'<p class="note">No vehicle at the gate right now.</p>');
+ put('#vlist',seen.map(e=>`<button data-act="seek" data-id="${Math.max(0,e.shown_from_s-3)}">${fmtT(e.shown_from_s)} <span class="pt">${e.direction==='in'?'in':'out'} · ${esc(e.vehicle_type)}</span><img src="${base+e.snapshot}" alt=""><b>${esc(e.plate)}</b> <span class="vd">${esc(e.driver)}${e.driver_id?' (ID '+esc(e.driver_id)+')':''} · ${esc(e.time)}</span></button>`).join('')||'<p class="note">No vehicles up to this time.</p>')}
 function update(ms){
- if(!cur||!$('#vid'))return;lastMs=ms;feed(ms);draw(ms);inView(ms);if(cur.plates&&$('#plist'))plateList(ms);
+ if(!cur||!$('#vid'))return;lastMs=ms;feed(ms);draw(ms);inView(ms);if(cur.plates&&$('#plist'))plateList(ms);if(cur.vehicles&&$('#vlist'))accessLog(ms);
  const v=$('#vid');$('#scrub').value=ms/1000;$('#ct').textContent=fmtT(ms/1000);$('#play').textContent=v.paused?'Play':'Pause';
  const at=nearest(cur.tracks,ms).t_ms,moved=at!==gstep;if(moved){gstep=at;if(env==='security')gates(ms);else graph(ms)}
  const list=[...S.env[env].flags.values()];
@@ -650,6 +665,9 @@ async function vOverview(m,token){
  cur=d;resetStore();gstep=-1;$('#rp-msg').textContent='';
  if(env==='security'&&d.plates){const el=document.createElement('div');
   el.innerHTML=card('Vehicle and number plate log','<div class="rp-tiles" id="ptiles"></div><div class="flist plist" id="plist"></div>','From the plate reader (ALPR) database, newest first. Select a vehicle to jump to it.');
+  $('#inview').closest('.card').after(el.firstElementChild)}
+ if(env==='security'&&d.vehicles){const el=document.createElement('div');
+  el.innerHTML=card('Gate register: vehicles and drivers','<div class="rp-tiles" id="vtiles"></div><div class="vnow" id="vnow"></div><div class="flist plist" id="vlist"></div>','From the gate log shown in the video: plate, vehicle, driver and gate time. Newest first; select a vehicle to jump to it.');
   $('#inview').closest('.card').after(el.firstElementChild)}
  if(env==='security'){
   d.gch={};const last=Math.ceil(dur_s/60);

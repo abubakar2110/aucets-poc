@@ -100,5 +100,18 @@
   "fps": 29.99,
   "width": 848,
   "height": 478
+ },
+ {
+  "video_id": "road2",
+  "view": "security",
+  "title": "Truck gate",
+  "description": "Gate-1 security check: vehicles in and out with number plate, vehicle type, driver and gate time from the gate log",
+  "source": "replay",
+  "source_label": "gate camera",
+  "annotated": true,
+  "duration_s": 164.52,
+  "fps": 25.0,
+  "width": 1280,
+  "height": 720
  }
 ]

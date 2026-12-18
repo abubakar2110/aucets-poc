@@ -8,7 +8,7 @@ const LABEL = {
 };
 const VIEW = { workspace: 'Workspace', classroom: 'Classroom', security: 'Security' };
 const C = { blue: '#257de0', orange: '#f47230', ink: '#191919', mute: '#666666', line: '#e5e7eb', soft: '#f4f6f9', brand: '#0b4f8a', track: '#eef2f7' };
-const PLURAL = { person: 'people', car: 'cars', motorcycle: 'motorcycles', bus: 'buses', truck: 'trucks' };
+const PLURAL = { person: 'people', car: 'cars', motorcycle: 'motorcycles', bus: 'buses', truck: 'trucks', carry: 'carry vans' };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -23,7 +23,7 @@ async function getJSON(url, optional) {
 }
 
 // ---------- analytics: replay each clip's events to the end ----------
-function analyse(meta, events, plates) {
+function analyse(meta, events, plates, register) {
   const dur = meta.duration_s;
   const cfg = events.find(e => e.type === 'config') || {};
   const occ = events.filter(e => e.type === 'occupancy');
@@ -48,7 +48,9 @@ function analyse(meta, events, plates) {
     vehicles = { total: en.length, cars: en.filter(e => e.vehicle_type === 'car').length, motorcycles: en.filter(e => e.vehicle_type === 'motorcycle').length,
       read: en.filter(e => e.plate).length, list: en.map(e => ({ t: e.entered_s, type: e.vehicle_type, plate: e.plate, conf: e.plate_conf })) };
   }
-  return { id: meta.video_id, view: meta.view, title: meta.title, source: meta.source_label, dur, people, flags, zones, totals, vehicles };
+  // gate register read from the video's on-screen log: plate, vehicle, driver, gate time
+  const gatelog = register && register.entries ? register.entries : null;
+  return { id: meta.video_id, view: meta.view, title: meta.title, source: meta.source_label, dur, people, flags, zones, totals, vehicles, gatelog };
 }
 
 async function collect(base) {
@@ -59,8 +61,9 @@ async function collect(base) {
     const id = encodeURIComponent(m.video_id);
     const events = await getJSON(`${data}${id}/events.json`);
     const plates = await getJSON(`${data}${id}/plates.json`, true);
+    const register = await getJSON(`${data}${id}/vehicles.json`, true);
     events.sort((a, b) => a.video_t_ms - b.video_t_ms);
-    out.push(analyse(m, events, plates));
+    out.push(analyse(m, events, plates, register));
   }
   return out;
 }
@@ -103,7 +106,7 @@ function hbars2(rows, names, colors = [C.blue, C.orange]) {
 }
 
 // people over time as columns (step-sampled), single series
-function columns(series, dur, { height = 70, cols = 36, color = C.blue } = {}) {
+function columns(series, dur, { height = 70, cols = 26, color = C.blue } = {}) {
   if (!series.length) return '';
   const vals = Array.from({ length: cols }, (_, i) => {
     const t0 = (i * dur) / cols, t1 = ((i + 1) * dur) / cols;
@@ -152,6 +155,8 @@ function render(clips, { dashboardUrl, logoUrl, generated }) {
   const gates = clips.filter(c => c.totals);
   const crossings = gates.reduce((a, c) => a + Object.values(c.totals.in).reduce((x, y) => x + y, 0) + Object.values(c.totals.out).reduce((x, y) => x + y, 0), 0);
   const road = clips.find(c => c.vehicles);
+  const regs = clips.filter(c => c.gatelog);
+  const regTotal = regs.reduce((a, c) => a + c.gatelog.length, 0);
 
   // key findings, written from the numbers
   const find = [];
@@ -169,7 +174,7 @@ function render(clips, { dashboardUrl, logoUrl, generated }) {
   }
   for (const c of gates) {
     const kinds = Object.keys(c.totals.in).filter(k => c.totals.in[k] || c.totals.out[k]);
-    find.push(`<b>${esc(c.title)}</b>: ${kinds.map(k => `${c.totals.in[k]} ${PLURAL[k] || k} in, ${c.totals.out[k]} out`).join('; ')}${c.vehicles ? `; ${c.vehicles.total} vehicles logged by the plate reader, ${c.vehicles.read} plates read` : ''}.`);
+    find.push(`<b>${esc(c.title)}</b>: ${kinds.map(k => `${c.totals.in[k]} ${PLURAL[k] || k} in, ${c.totals.out[k]} out`).join('; ')}${c.vehicles ? `; ${c.vehicles.total} vehicles logged by the plate reader, ${c.vehicles.read} plates read` : ''}${c.gatelog ? `; ${c.gatelog.length} vehicles in the gate register with plate and driver details` : ''}.`);
   }
 
   // flags by type across all recordings
@@ -183,7 +188,7 @@ function render(clips, { dashboardUrl, logoUrl, generated }) {
   const body = [
     section('Executive summary', `All ${clips.length} recordings were run through the analytics from start to end. Every figure below comes from the stored results of those runs.`,
       kpis([[clips.length, 'recordings analysed'], [`${Math.round(footage / 60)} min`, 'footage analysed'], [allFlags.length, 'flags for human review']]) +
-      kpis([[crossings, 'gate crossings counted'], [road ? road.vehicles.total : 0, 'vehicles logged'], [road ? road.vehicles.read : 0, 'number plates read']])),
+      kpis([[crossings, 'gate crossings counted'], [(road ? road.vehicles.total : 0) + regTotal, 'vehicles logged'], [(road ? road.vehicles.read : 0) + regTotal, 'number plates read']])),
     section('Key findings', '', `<ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.6;color:${C.ink}">${find.map(f => `<li style="margin-bottom:6px">${f}</li>`).join('')}</ul>`),
     typeRows.length ? section('Flags for review by type', 'All recordings together. Bar length is the number of flags; the time beside it is how long they lasted in total.',
       hbars(typeRows.map(([l, t]) => [l, t.n, `· ${len(t.s)}`]))) : '',
@@ -201,6 +206,10 @@ function render(clips, { dashboardUrl, logoUrl, generated }) {
     road ? section('Vehicle and number plate log', `${road.title}: from the plate reader (ALPR) database.`,
       hbars([['Cars', road.vehicles.cars], ['Motorcycles', road.vehicles.motorcycles], ['Plates read', road.vehicles.read]]) + '<div style="height:12px"></div>' +
       table(['Time', 'Vehicle', 'Number plate'], road.vehicles.list.map(v => [mmss(v.t), esc(v.type), v.plate ? `<b style="font-family:Consolas,monospace">${esc(v.plate)}</b>${v.conf != null && v.conf < 0.6 ? ` <span style="color:${C.mute}">(uncertain)</span>` : ''}` : `<span style="color:${C.mute}">not read</span>`]))) : '',
+    ...regs.map(c => section(`Gate register: ${c.title}`, 'Every vehicle at the security check, read from the gate log shown in the video: number plate, vehicle, driver and gate time.',
+      hbars(Object.entries(c.gatelog.reduce((k, e) => (k[e.vehicle_type] = (k[e.vehicle_type] || 0) + 1, k), {})).sort((a, b) => b[1] - a[1])) + '<div style="height:12px"></div>' +
+      table(['Gate time', 'In / out', 'Vehicle', 'Number plate', 'Driver'], c.gatelog.map(e => [esc(`${e.time}, ${e.date}`), e.direction === 'in' ? 'In' : 'Out', esc(e.vehicle_type),
+        `<b style="font-family:Consolas,monospace">${esc(e.plate)}</b>`, esc(e.driver) + (e.driver_id ? ` <span style="color:${C.mute}">(ID ${esc(e.driver_id)})</span>` : '')])))),
     section('Recordings analysed', '', table(['Recording', 'View', 'Length', 'Flags'], clips.map(c => [esc(c.title), VIEW[c.view], mmss(c.dur), String(c.flags.length)]))),
   ].join('');
 
