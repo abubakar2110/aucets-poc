@@ -4,7 +4,7 @@
 
 const LABEL = {
   phone_at_ear: 'Phone at ear', looking_at_phone: 'Looking at phone', phone_in_hand: 'Phone in hand',
-  head_down: 'Head down', leaning_back: 'Leaning back', turned_away: 'Not active', hand_raised: 'Hand raised',
+  head_down: 'Head down', leaning_back: 'Sleep', turned_away: 'Gossiping', hand_raised: 'Hand raised',
 };
 const VIEW = { workspace: 'Workspace', classroom: 'Classroom', security: 'Security' };
 const C = { blue: '#257de0', orange: '#f47230', ink: '#191919', mute: '#666666', line: '#e5e7eb', soft: '#f4f6f9', brand: '#0b4f8a', track: '#eef2f7' };
